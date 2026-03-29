@@ -1,0 +1,1689 @@
+---
+title: "Modelo de Distribución de Especies de 'Ailanthus altissima'"
+author: "Raya Castillo, José Raúl"
+date: last-modified
+format:
+  html:
+    toc: true
+    toc-depth: 4
+    toc-title: "Índice"
+    number-sections: true
+    embed-resources: true
+    self-contained-math: true
+    code-fold: true
+    code-copy: true
+    code-overflow: wrap
+    theme: cosmo
+knitr:
+  opts_knit:
+    root.dir: ".."
+bibliography: references.bib
+---
+
+# Resumen
+
+Las especies exóticas invasoras es uno de los aspectos del cambio climático que mayores quebraderos de cabeza a traido a los ecólogos, pero sobre todo, a los gestores ambientales. Su expansión, en muchas ocasiones descontrolada, a provocado y aumento en la preocupación por los impactos que estas pueden tener a la ahora de modificar el funcionamiento ecológico de los ecosistemas, así como los impactos directos sobre la economía.
+
+Dentro de este contexto, el empleo de herramientas como los Modelos de Distribución de Especies resulta crucial a la hora de llevar a cabo una gestión adaptativa del territorio. Esta gestión, basada en el consenso científico y los datos disponibles, permite reducir el gasto de recursos en mantenimiento y recuperación de infrestructuras y ecosistemas, o, en su defcto, ayuda a que este sea más eficiente.
+
+# Introducción
+
+Durante las últimas décadas, la expansión y establecimiento de especies consideradas como exóticas se ha visto acelerado, debido principalmente a la expansión e intensificación de las vías de comunicación como consecuencia de la glabalización y del tráfico de mercancías asociado a este [@seebens2017].
+
+La mayoría de las especies exóticas no son capaces de sobrevivir fuera del área donde fueron introducidas, pero algunas si poseen la facultad de reproducirse exitosamente y asentarse en esos nuevos ecosistemas. Además, algunas de estas especies se consideran especies exóticas invasoras, pues poseen la capacidad de expandirse muy rápidamente, y de causar graves daños ambientales y económicos [@vilà2025].
+
+Paralelamente se ha venido experimentando un aumento exponencial en las investigaciones enfocadas en invasiones (de especies) mediadas por la acción humana, es decir, por especies que no se encontraban de forma natural en un determinado ecosistema pero que, por la acción del ser human, han sobrepasado los límites de su rango normal de distribución geográfica [@blackburn2011]. De no ser por el transporte humano, jamás habrían llegado por sus propios medios a los ecosistemas invadidos por estas [@vilà2025]. En concreto, el ailanto (*Ailanthus altissima*) es una especie que ejemplifica esto a la perfección. Suele encontrarse en áreas altamente antropizadas o perturbadas. Aporvecha los desequilibrios o debilitamientos de la vegetación nativa para asentarse y prosperar.
+
+A pesar del grueso volumen de conocimiento recabado gracias al estudio de este tipo de especies, y los impactos que estas tienen en los ecosistemas invadidos, aún siguen existiendo lagunas de conocimiento que requieren ser investigadas con mayor pofundidad. Además, la existencia de "anomalías" y diferencias entre los distintos procesos de invasión, han impedido el desarrollo de generalizaciones aplicables a todos los tipos de invasiones biológicas [@blackburn2011].
+
+Durante las últimas dos décadas, con la mejora de la tecnología y la capacidad de computo, así como un mayor acceso a enormes catálogos de datos (*big data*), los *Modelos de Distribución de Especies* (*SDM* por sus siglas en inglés) han surgido como una herramienta fundamental a la hora de comprender y tratar de predecir la expansión de las especies exóticas invasoras. A pesar de no ser una metodología reciente (la idea ya surgió durante la década de 1960), su empleo en el estudio de fenómenos recientes (e.g. cambio en los patrones de distribución de las especies como respuesta a los cambios en las condicones climáticas) que son consecuencia del cambio climático es relativamente reciente.
+
+Conocer el comportamiento de una especie, como los patrones reproductivos o los habitats en los qeu prolifera, es una excelente herramienta en la toma de decisiones, pues ese conocimiento permite tomar medidas más robustas y eficaces.
+
+# Material y métodos
+
+## Procesamiento
+
+```{r}
+#| label: setup
+#| message: false
+#| warning: false
+#| error: false
+#| output: false
+
+# 1. Carga de paquetes y limpieza de entorno
+# 1.1. Limpiamos la RAM
+rm(list = ls(all.names = TRUE))
+pacman::p_unload(pacman::p_loaded(), character.only = TRUE)
+gc(full = TRUE)
+
+# 1.2. Cargamos las librerías a emplear
+# 1.2.1. En R
+pacman::p_load(sf, terra, stringr, dplyr, data.table, tidyr, tidyverse, trend, here, ggplot2, ggridges, viridis, patchwork, tidyterra, mapview, stars, whitebox, reticulate, rgbif, vegan, betapart, adespatial, SpadeR, rstac, spThin, CoordinateCleaner, predicts, spatialEco, spatstat, onpoint, enmSdmX, usdm, corrplot, SDMtune, biomod2, knitr, kableExtra)
+# devtools::install_github('sjevelazco/flexsdm')
+# devtools::install_github("ptompalski/lidRmetrics")
+
+# 1.2.2. Asegurar disponibilidad del gestor de paquetes `BioConductor`, así como la librería `EBImage`
+if (!requireNamespace("EBImage", quietly = TRUE)) {
+  if (!requireNamespace("BiocManager", quietly = TRUE)) install.packages("BiocManager")
+  BiocManager::install("EBImage")
+}
+
+# 1.3. Configuración de `terra`: suprimir las barras de progreso
+options(
+  terra.progress = 0
+)
+
+# 1.4. Configuración de `rgbif`
+options(
+  gbif_user = Sys.getenv("GBIF_USER"),
+  gbif_pwd = Sys.getenv("GBIF_PWD"),
+  gbif_email = Sys.getenv("GBIF_EMAIL")
+)
+```
+
+### Obtención de datos
+
+#### Presencias
+
+Para obtener los datos de presencia de nuestra especie (*Ailanthus altissima* o "árbol del cielo") en nuestra región de interés (Andalucía, sur de España), podemos emplear el paquete `rgbif` [@chamberlain2025]. Este paquete ofrece una interfaz de programación a los servicios web ofrecidos por el [*Global Biodiversity Information Facility*](https://www.gbif.org/es/) (GBIF)
+
+Principalmente, este paquete contiene dos funciones que permiten obtener los datos de presencia que requerimos:
+
+-   `rgbif::occ_search()`: Esta función emplea la API de búsqueda de GBIF. Está diseñada para obtener los resultados de la búsqueda en tiempo real, cargando los datos directamente en nuestra sesión de `R`. Al ejecutarla, envía una solicitud a la API, y recibe un JSON que R convierte automáticamente a un dataframe/lista.
+
+    Su principal ventaja reside en que no requiere la introducción de las credenciales del usuario para poder interactuar con la API. En contraposición, la búsqueda de resultados se limita a 100000 registros.
+
+-   `rgbif::occ_download()`: Esta función permite interactuar con el servicio de descargas de GBIF, de modo que solicitas la descarga de un archivo (`.zip`) con los registros, en lugar de cargarlos directamente en la sesión actual. Requiere emplear credenciales de usuario, pero permite una descarga masiva de datos.
+
+    El principal inconveniente que presenta es que la solicitud no recibe una respuesta instantánea, si no que pasa a una "cola" de solicitudes. Cuando el servidor queda libre, procesa la solicitud y descarga los registros solicitados. Para poder verificar cuando esta lista la descarga se emplea la función `rgbif::occ_download_wait()`, y esta realiza con la función `rgbif::occ_download_get()`.
+
+    Al usar la función `rgbif::occ_download()`, GBIF genera un identificador digital (DOI), que debe citarse para cumplir con las [normas de citación](https://www.gbif.org/es/article/37tpGiBDc40oSAmKIWWC24/guia-para-citar) de GBIF.
+
+Para obtener los límites administrativos de Andalucía, podemos recurrir al compendio de información denominado [*Datos Espaciales de Referencia de Andalucía*](https://www.juntadeandalucia.es/institutodeestadisticaycartografia/dega/datos-espaciales-de-referencia-de-andalucia-dera) (*DERA*), el cuál se encuentra gestionado por el [*Instituto de Estadística y Cartografía de Andalucía*](https://www.juntadeandalucia.es/institutodeestadisticaycartografia/dega/). En su [portal de descargas](https://www.juntadeandalucia.es/institutodeestadisticaycartografia/dega/datos-espaciales-de-referencia-de-andalucia-dera/descarga-de-informacion) podemos obtener la capa vectorial de los límites administrativos (o superficie) de Andalucía.
+
+La función `rgbif::occ_download()` permite agregar una serie de atributos predefinidos para tratar de filtrar la solicitud mediante [funciones de `Predicate DSL`](https://docs.ropensci.org/rgbif/reference/download_predicate_dsl.html#what-happens-internally) (*Domain Specific Language*), que es el lenguaje que emplea internamente R para construir archivos estructurados en formato `JSON` (formato que requiere la API de GBIF para interpretar y procesar las solicitudes).
+
+GBIF permite restringir la búsqueda de registros mediante una capa vectorial que contenga nuestra región de interés, por tanto podremos emplear nuestra capa vectorial de Andalucía para la solicitud de registros.
+
+```{r}
+#| label: datos-presencia
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 1. Carga y filtrado de los datos de presencia desde 'GBIF'
+# 1.1. Carga de nuestra región de interés ('Region of Interest', i.e. 'roi')
+# 1.1.1. Mostramos las capas que contiene el archivo '.gpkg' descargado del 'DERA'
+print(
+  sf::st_layers("data/variables/roi/2_Infraestructura_Geografica.gpkg")
+)
+
+# 1.1.2. Cargamos la capa que contiene nuestro ROI
+roi <- sf::st_read(
+  dsn = "data/variables/roi/2_Infraestructura_Geografica.gpkg", 
+  layer = "T02_10_ContornoCartografico",
+  quiet = TRUE
+)
+
+# 1.1.3. Comprobación visual
+mapview::mapview(roi)
+
+# 1.1.4. Reproyección al CRS 'EPSG:4326' (requerido por 'GBIF')
+if(sf::st_crs(roi) != sf::st_crs("EPSG:4326")) { 
+  roi_4326 <- sf::st_transform(roi, "EPSG:4326")
+}
+
+# 1.1.5. Obtener el 'boundig box' de nuestro ROI
+# 1.1.5.1. Obtención del 'boundig box'
+roi_4326_bbox <- roi_4326 %>% 
+  sf::st_bbox() %>% 
+  sf::st_as_sfc()
+
+# 1.1.5.2. Transformar el bounding box de nuestro aoi al formato 'WKT' ('Well Known Text') (requerido por 'GBIF')
+roi_4326_bbox_wkt <- roi_4326_bbox %>% 
+  sf::st_as_text() # Conversión a formato 'WKT'
+
+# 1.2. Descarga de datos de 'GBIF'
+# 1.2.1. Lanzamos la solicitud a 'GBIF'
+consulta <- rgbif::occ_download(
+  pred_within(roi_4326_bbox_wkt), # Buscamos dentro del bounding box de Andalucía
+  pred(
+    "taxonKey", 
+    name_backbone(name = "Ailanthus altissima")$usageKey # Buscamos el ID de nuestra especie en el backbone de GBIF
+  ),
+  pred("hasCoordinate", TRUE), # Solo con coordenadas
+  # pred("hasGeospatialIssue", FALSE), # Sin problemas espaciales
+  pred_gte("year", 1991),
+  pred_lte("year", 2020), 
+  format = "SIMPLE_CSV" # Formato CSV de salida de los datos
+)
+
+# 1.2.2. Pausamos el script hasta que la descaraga este lista
+rgbif::occ_download_wait(consulta)
+
+# 1.2.3. Descarga de la consulta en el directorio especificado
+descarga_consulta <- rgbif::occ_download_get(
+  key = consulta, 
+  path = "data/presencia/gbif", 
+  overwrite = TRUE
+)
+
+# 1.2.4. Carga de la consulta en la sesión de R
+presencia_df <- rgbif::occ_download_import(descarga_consulta) %>% 
+  dplyr::mutate(
+    id = gbifID,
+    lon = decimalLongitude,
+    lat = decimalLatitude,
+    especie = speciesKey # La función spThin::thin requiere de esta columna
+  ) %>% 
+  dplyr::select(id, lon, lat, especie) %>% 
+  stats::na.omit() %>% # Filtrado de seguridad
+  dplyr::distinct(lon, lat, .keep_all = TRUE) # Eliminar puntos duplicados
+
+# Hay dos códigos únicos de especie, pero ambos pertenecen a la misma especie
+# unique(presencia_df$taxonKey)
+# print(lapply(c(3190653, 7615579), function(x) name_usage(key = x)$data$scientificName))
+
+# 1.2.5. Recorte de las presencias a la extensión de Andalucía y filtrado inicial
+presencia <- sf::st_as_sf( # Conversión a un objeto 'sf'
+  presencia_df, 
+  coords = c("lon", "lat"), 
+  crs = 4326
+) %>% 
+  dplyr::select(id, geometry, especie) %>% 
+  sf::st_intersection(roi_4326) # Recorte a la extensión de Andalucía
+
+# 1.2.6. Comprobación visual
+mapview::mapview(presencia$geometry) + 
+  mapview::mapview(roi_4326)
+
+# 1.3. Limpieza de datos ("spatial/geographic thinning")
+# 1.3.1. Cálculo del Average Nearest Neighbour Index (NNI)
+nni <- spatialEco::nni(presencia, win = "extent")
+
+# 1.3.2. Aplicamos el "thinning"
+plot(
+  presencia_gt <- enmSdmX::geoThin(
+    x = presencia,
+    minDist = 500, # 500 metros (tamaño celda)
+    method = "complete"
+  )
+)
+
+# 1.3.3. Comprobación visual
+mapview::mapview(presencia_gt) + 
+  mapview::mapview(presencia)
+
+# 1.3.4. Rasterización
+plot(
+  presencia_gt_rast <- presencia_gt %>% 
+    vect() %>% 
+    terra::rasterize(
+      y = bioclimaticas <- project(
+        x = terra::rast(here("data/variables/bioclimaticas/bioclimaticas.tif")),
+        y = "EPSG:4326",
+        method = "bilinear"
+      ), 
+      field = 1, 
+      pa = 0
+    ) %>% 
+    terra::crop(roi_4326) %>% 
+    terra::mask(roi_4326)
+)
+
+# 1.4. Guardado
+sf::st_write(roi, here::here("data/variables/roi/roi.gpkg"), quiet = TRUE, delete_dsn = TRUE)
+sf::st_write(roi_4326, here::here("data/variables/roi/roi_4326.gpkg"), quiet = TRUE, delete_dsn = TRUE)
+sf::st_write(roi_4326_bbox, here::here("data/variables/roi/roi_4326_bbox.shp"), quiet = TRUE, delete_dsn = TRUE)
+# st_write(roi_4326_bbox_wkt, here("data/roi/roi_4326_bbox_wkt.gpkg"), quiet = TRUE, delete_dsn = TRUE)
+saveRDS(presencia_df, here::here("data/presencia/gbif/presencia_df.rds"))
+sf::st_write(presencia, here::here("data/presencia/gbif/presencia.gpkg"), quiet = TRUE, delete_dsn = TRUE)
+sf::st_write(presencia_gt, here::here("data/presencia/gbif/presencia_gt.gpkg"), quiet = TRUE, delete_dsn = TRUE)
+terra::writeRaster(presencia_gt_rast, here::here("data/presencia/gbif/presencia_rast.tif"), overwrite = TRUE)
+
+# 1.5. Liberar memoria
+rm(roi, roi_4326, roi_4326_bbox, roi_4326_bbox_wkt, presencia_df, presencia, consulta, descarga_consulta, presencia_gt, presencia_gt_rast)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+Los datos muestran como la distribución de presencias de nuestra especie presenta un patrón espacial agregado. Cuanto más cercano sea el resultado del índice *NNI* a 0, mayor agregación. A pesar de haber obtenido un valor tan extremadamente bajo de *p-valor*, no podemos afirmar que esta agregación no sea producto del azar. Valores tan bajos de p-valor, por lo general, suelen indicar que no se ha tratado correctamente la *estacionariedad* e *isotropismo* de los datos antes de calcular estos estadísticos.
+
+#### Variables predictoras
+
+##### Variables bioclimáticas
+
+Como variables climáticas podemos emplear las variables bioclimáticas del [WorldClim 2.1](https://www.worldclim.org/data/index.html), con la diferencia de que en nuestro caso calcularemos el promedio de cada variable para el periodo 1991-2020, como recomiendan los estándares de la [*WMO*](https://wmo.int/) (*World Meteorological Organization*).
+
+Además, en nuestro caso, los datos mensuales de las variables climáticas los obtendremos del portal de descargas de la [Rediam](https://www.juntadeandalucia.es/medioambiente/portal/acceso-rediam) (*Red de Información Ambiental de Andalucía*). A partir de ellos podremos obtener las [19 variables bioclimáticas](https://www.worldclim.org/data/bioclim.html) de WorldClim 2.1. Para ello podemos emplear la librería `predicts` [@hijmans2025], que es la heredera de `dismo` [@hijmans2024], y esta mejor integrada en el ecosistema `tidyverse` [@wickham2023] y la librería `terra` [@hijmans2026].
+
+En concreto, emplearemos la función `predicts::bcvars()`. La entrada de esta función son los tres stacks multibanda de cada una de las variables que emplea el modelo para derivar el resto. Estas son: la *Precipitación Mensual Acumulada Promedio* (en $mm$), la *Temperatura Mínima Mensual Promedio* y la *Temperatura Máxima Mensual Promedio* (ambas en $ºC$). El stack de cada una de las variables contiene 12 bandas, correspondientes a cada uno de los meses del año.
+
+Los códigos de las variables bioclimáticas de WorldCLim son:
+
+| Código | Variabl2                                                   |
+|--------|------------------------------------------------------------|
+| BIO1   | Annual Mean Temperature                                    |
+| BI02   | Mean Diurnal Range (Mean of monthly (max temp - min temp)) |
+| BI03   | Isothermality (BIO2/BIO7) (×100)                           |
+| BI04   | Temperature Seasonality (standard deviation ×100)          |
+| BI05   | Max Temperature of Warmest Month                           |
+| BI06   | Min Temperature of Coldest Month                           |
+| BI07   | Temperature Annual Range (BIO5-BIO6)                       |
+| BI08   | Mean Temperature of Wettest Quarter                        |
+| BI09   | Mean Temperature of Driest Quarter                         |
+| BIO10  | Mean Temperature of Warmest Quarter                        |
+| BIO11  | Mean Temperature of Coldest Quarter                        |
+| BIO12  | Annual Precipitation                                       |
+| BIO13  | Precipitation of Wettest Month                             |
+| BIO14  | Precipitation of Driest Month                              |
+| BIO15  | Precipitation Seasonality (Coefficient of Variation)       |
+| BIO16  | Precipitation of Wettest Quarter                           |
+| BIO17  | Precipitation of Driest Quarter                            |
+| BIO18  | Precipitation of Warmest Quarter                           |
+| BIO19  | Precipitation of Coldest Quarter                           |
+
+: Códigos de las variables bioclimáticas de WorldClim (https://worldclim.org/data/bioclim.html).
+
+Para nuestra especie concreta, las variables (bio)climáticas que, *a priori*, pueden presentar un mayor interés son las relacionadas con la disponibilidad de agua que tendrá la planta, así como las variables de temperatura que puedan representar valores extremos.
+
+Con respecto a las variables de temperatura, nos interesan aquellas que puedan representar las condiciones más frías. Esto se debe a que el ailanto no es una especie que tolere el frío, como sugiere la evidencia científica [@motti2021], mientras que presentan una gran adaptabilidad a las condiciones séricas, como las que encontramos en el clima mediterráneo de Andalucía.
+
+Por otro lado, la disponibilidad de recursos hidrícos es crucial para esta especie. A pesar de presentar una gran resistencia a la sequía, bajo condiciones de gran insolación y elevadas temperaturas, esta puede secarse y perecer.
+
+Por tanto, las variables que nos interesan son las relacionadas con la disponibilidad de agua (*BI12*, *BIO14* y *BIO17*) y con las temperaturas más bajas con las que tendrá que lidiar la especie (*BIO1*, *BI06* y *BIO11*).
+
+```{r}
+#| label: variables-bioclimaticas
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 2. Obtención de las variables climáticas
+# 2.1. Obtener promedios mensuales de las variables climáticas
+# 2.1.1. Cargar el stack multibanda de cada una de las variables
+prc <- terra::rast(
+  list.files(
+    path = here("data/variables/bioclimaticas/precipitacion/mensual"),
+    full.names = TRUE
+  )
+)
+
+tmx <- terra::rast(
+  list.files(
+    path = here("data/variables/bioclimaticas/temperatura/t_max/mensual"),
+    full.names = TRUE
+  )
+)
+
+tmn <- terra::rast(
+  list.files(
+    path = here("data/variables/bioclimaticas/temperatura/t_min/mensual"),
+    full.names = TRUE
+  )
+)
+
+
+# 2.1.2. crear el índice de las capas
+idx <- base::rep(1:12, length.out = terra::nlyr(prc))
+
+# 2.1.2. Crear los promedios mensuales para cada una de las variables
+prc_n <- terra::tapp(prc, idx, fun = mean)
+
+tmx_n <- terra::tapp(tmx, idx, fun = mean)
+
+tmn_n <- terra::tapp(tmn, idx, fun = mean)
+
+# 2.2. Cálculo de las 19 variables bioclimáticas
+bcvars <- predicts::bcvars(
+  prec = prc_n, 
+  tmin = tmx_n, 
+  tmax = tmn_n
+)
+
+# 2.3. Selección de variables de interés para nuestra especie
+bioclimaticas <- bcvars %>% 
+  dplyr::select(bio1, bio6, bio11, bio12, bio14, bio17)
+
+# 2.4. Guardamos el resultado
+terra::writeRaster(bioclimaticas, here::here("data/variables/bioclimaticas/bioclimaticas.tif"), overwrite = TRUE)
+
+# 2.5. Liberamos memoria
+rm(prc, tmx, tmn, idx, bcvars, bioclimaticas)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+##### Variables del terreno
+
+###### Radiación
+
+El ailanto es una especie *heliófita*, lo que quiere decir que requiere de una considerable insolación para asegurar su viabilidad. Por tanto, esta especie tiened a ocupar claros en la vegetación (en caso de que la haya). Ya se han documentado como los huecos de vegetación en bosques causados por la muerte de individuos de especies arbóreas pueden ser aprovechados (y, de hecho, constituyen un foco de riesgo para la invasión) por el ailanto. Esto se debe a que, en condiciones "normales", esos huecos están ocupados por otras especies arbóreas que no permiten el paso de la suficiente radiación solar a nivel de suelo, por lo que las plántulas de ailanto no son capaces de desarrollarse correctamente.
+
+Por todo ello, podemos considerar que la insolación en un punto (o, mejor dicho, área) concreto del terreno puede determinar la invasibilidad u ocupación del mismo. En este caso, volvemos a obtener los datos del [centro de descargas](https://portalrediam.cica.es/descargas/index.php/s/descargas?dir=/04_RECURSOS_NATURALES/03_CLIMA/02_CARACTERIZACION_CLIMATICA/10_RADIACION_SOLAR/04_RAD_GLOBAL/01_MEDIA/01_ANUAL/RADIACION_GLOBAL_MEDIA_ANUAL/InfGeografica/InfRaster/TIFF/TIFF_10m) de la Rediam.
+
+```{r}
+#| label: radiacion
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 1. Carga de datos
+# 1.1. Ráster de 'radiacion'
+radiacion <- terra::rast(here::here("data/variables/radiacion/s00.tif"))
+
+# 1.2. ROI
+roi <- sf::st_read(here::here("data/variables/roi/roi.gpkg"))
+
+# 2. Asignación de CRS en caso de que aun no lo esté
+crs(radiacion) <- "EPSG:25830" # Esto se comprobó empleando QGIS
+
+# 3. Recorte a la extensión de Andalucía
+radiacion <- radiacion %>% 
+  crop(roi) %>% 
+  mask(roi)
+
+# 4. Reproyección al CRS común
+if(crs(radiacion) != crs(roi)) { 
+  message("Los CRSs no coinciden; reproyectando a CRS común")
+  radiacion <- project(radiacion, crs(roi), method = "bilinear")
+}
+
+# 5. Guardamos el resultado
+writeRaster(
+  radiacion,
+  here::here("data/variables/radiacion/radiacion.tif"),
+  overwrite = TRUE
+)
+
+# 6. Liberamos memoria
+rm(radiacion, roi)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+###### Modelo Digital de Elevaciones
+
+La distribución espacial de las especies, por lo general, se ve influenciada por la altura. Esto no quiere decir que la altura influya directamente en dicha distribución, pues ninguna especie "decide" vivir a 10 o 1000 m.s.n.m., sin embargo la altura si que influye en las condiciones climáticas, como la temeperatura, que disminuye de manera inversamente proporcional con respecto a la altura en lo que se conoce como el *gradiente adiabático (seco)*:
+
+$$
+\Gamma _{d}=-{\frac {\mathrm {d} T}{\mathrm {d} z}}=9.8{\frac {\ ^{\circ }C}{km}}
+$$
+
+Por tanto, la elevación (en $m.s.n.m.$) podría considerarse una variable crucial a la hora de modelar la distribución de una especie.
+
+Por suerte, podemos calcular el MDE de Andalucía directamente desde Google Earth Engine. Aunque este producto no es igual de preciso (emplea un datum global, que es más general, en lugar de uno local más preciso), la tratarse de una extensión tan grande de territorio, no resulta tan crucial la precisión de este.
+
+El código empleado para obtener dicho producto fue:
+
+```{{javascript}}
+// 1. Establecer nuestro AOI y buffer del AOI
+var andalucia = ee.FeatureCollection('projects/ee-my-jraul/assets/andalucia');
+var andalucia_geom = andalucia.geometry()
+  .simplify(100);
+var andalucia_buffer = andalucia_geom.buffer(-420);
+Map.centerObject(andalucia_buffer); 
+
+// 2. Selección del dataset
+var mde = ee.Image('USGS/SRTMGL1_003')  
+  .select('elevation');
+
+// 3. Extraer valores de elevación para cada una de las geometrías
+var mde_andalucia = mde.clip(andalucia_geom);
+
+// 3. Visualización del DEM recortado con nuestro AOI
+Map.addLayer(mde_andalucia, {}, "MDE de Andalucía");
+Map.centerObject(andalucia, 8);
+
+// 4. Exportación
+Export.image.toDrive({
+  image: mde_andalucia,
+  description: 'mde',
+  folder:"MDE",
+  scale:30,
+  region: andalucia.geometry(),
+  crs: 'EPSG:4326',
+  maxPixels: 1e13,
+  fileFormat: 'GeoTIFF',
+  formatOptions: {
+    cloudOptimized: true
+  }
+});
+```
+
+A partir de este producto, podremos obtener otros derivados como la *pendiente* o el *Topographic Wetness Index* (*TWI*).
+
+```{r}
+#| label: mde
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 1. Carga de datos
+# 1.1. ROI en EPSG:4326
+roi_4326 <- sf::st_read(here::here("data/variables/roi/roi_4326.gpkg"))
+
+# 1.2. Ráster de elevaciones
+mde <- terra::rast(here::here("data/variables/mde/mde.tif"))
+
+# 2. Recorte a la extensión de Andalucía
+mde_rec <- mde %>% 
+  terra::crop(roi_4326) %>% 
+  terra::mask(roi_4326)
+
+# 3. Crear MDE en EPSG:25830
+mde_rec_25830 <- mde_rec %>% 
+  project("EPSG:25830")
+
+# 3. Guardado
+terra::writeRaster(mde_rec, here::here("data/variables/mde/mde_rec.tif"), overwrite = TRUE)
+terra::writeRaster(mde_rec_25830, here::here("data/variables/mde/mde_rec_25830.tif"), overwrite = TRUE)
+
+
+# 4. Limpieza del entorno
+rm(roi_4326, mde, mde_rec, mde_rec_25830)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+###### Topographic Wetness Index y Pendiente Topográfica
+
+Tanto la *pendiente topográfica* y el *TWI* son variables (características del terreno) que se encuentran estrechamente relacionadas [@kopecký2021], de tal modo que la primera influencia por completo a la segunda.
+
+La idea que subyace tras el TWI es que los puntos del terreno más concavas tenderán a (potencialmente) poseer mayor humedad, es decir, a retener el agua, mientras que las convexas tenderán a perderla. Así mismo, este índice también tiene en cuenta la superficie pendiente arriba que, por la propia gravedad, contribuye a la llegada de agua a ese punto concreto del terreno.
+
+La ecuación que lo describe es:
+
+$$
+TWI = \ln{\left( \frac{\frac{TCA}{FW}}{\tan(S) + 0.001} \right)}
+$$
+
+Evidentemente se trata de una simplificación, pues la humedad del seulo depende de más factores, como las condiciones edáficas del suelo por el que fluye el agua o la distribución geográfica de las precipitaciones (entre muchos otros). Aun así, este índice posee gran utilidad a la hora de intentar entender la humedad que, potencialmente, puede albergar un suelo (y las consecuencias biológicas que de ello se derivan).
+
+```{r}
+#| label: twi-slope
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 1. Calcular MDE fisurado
+whitebox::wbt_verbose(TRUE) # Configurar comportamiento de la salida de la consola
+
+whitebox::wbt_breach_depressions_least_cost( 
+  "data/variables/mde/mde_rec_25830.tif",
+  "data/variables/mde/mde_breached.tif",
+  dist = 30,
+  fill = TRUE
+)
+
+# 2. MDE "rellenado"
+whitebox::wbt_fill_depressions_wang_and_liu(
+  "data/variables/mde/mde_breached.tif", 
+  "data/variables/mde/mde_filled.tif"
+)
+
+# 3. Cálculo de la pendiente
+# 3.1. En grados
+whitebox::wbt_slope(
+  dem = "data/variables/mde/mde_filled.tif", 
+  output = "data/variables/mde/slope.tif", 
+  units = "degrees"
+)
+
+slope <- terra::rast(here::here("data/variables/mde/slope.tif"))
+
+# 3.2. Conversión a porcentaje
+slope_pct <- tan(slope * pi / 180) * 100
+
+terra::writeRaster(slope_pct, here::here("data/variables/mde/slope_pct.tif"), overwrite = TRUE)
+
+# 4. Cálculo del Área de Contribución Específica (Specific Contributing Area, SCA)
+whitebox::wbt_d8_flow_accumulation(
+  input = "data/variables/mde/mde_filled.tif", 
+  output = "data/variables/mde/sca.tif"
+)
+
+sca <- terra::rast(here::here("data/variables/mde/sca.tif"))
+
+# 5. Alineación explicita y guardado de las capas alineadas
+if(!terra::compareGeom(sca, slope, res = TRUE, crs = FALSE, stopOnError = FALSE)) {
+  sca <- terra::resample(sca, slope, method = "near")
+}
+
+terra::writeRaster(sca, here::here("data/variables/mde/sca_alineado.tif"), overwrite = TRUE)
+
+# 6. Cáculo del Índice de Humedad Topográfica (Topographic Wetness Index, TWI)
+whitebox::wbt_wetness_index(
+  sca = "data/variables/mde/sca_alineado.tif", 
+  slope = "data/variables/mde/slope.tif", 
+  output = "data/variables/twi/twi.tif"
+)
+
+plot(twi <- terra::rast(here::here("data/variables/twi/twi.tif")))
+
+# 7. Limpiar del entorno
+rm(twi, sca, slope, slope_pct)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+##### Variables geográficas
+
+El ailanto es una especie cuya dispersión se ve fuertemente ligada a la actividad humana, especialmente al gran aumento que se ha venido experimentando en el trasnporte y rutas comerciales a nivel global durante las últimas décadas.
+
+Por tanto, resulta lógico pensar, *a priori*, que las infraestructuras artificiales (como las vías de comunicación) poseeran un papel determinante en la dispersión y, por tanto, en la probabilidad de que esta especie se encuentre en áreas circundantes a estas, siendo las zonas más alejadas menos propensas a ser invadidas.
+
+Además, el ailanto es una especie que, a pesar de expandirse profusamente a lo largo de climas áridos como el Mediterráeo, requiere de una gran disponibilidad hídrica para su correcto funcionamiento. Además, aunque es una especie principalmente anemocora, su dispersión puede verse también influida por el cuerpos de agua continental en movimiento (cauces, e.g. ríos o arroyos).
+
+###### Distancia a núcleos urbanos
+
+```{r}
+#| label: nucleos
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 1. Creamos la función de cálculo del ráster de distancia
+raster_distancia <- function(vect, output_rast, output_distancia) {
+  # Rasterización de la capa vectorial de entrada
+  vect_rast <- vect %>% 
+    rasterize(
+      rast(here::here("data/variables/bioclimaticas/bioclimaticas.tif")),
+      field = 1
+    )
+
+  # Guardamos el resultado
+  writeRaster(vect_rast, here::here(output_rast), overwrite = TRUE)
+
+  # Creamos el ráster de distancia
+  plot(
+    vect_distancia <- vect_rast %>% 
+      distance() %>% 
+      crop(sf::st_read(here::here("data/variables/roi/roi.gpkg"))) %>% 
+      mask(sf::st_read(here::here("data/variables/roi/roi.gpkg")))
+  )
+
+  # Guardamos el ráster de distancia
+  writeRaster(vect_distancia, here::here(output_distancia), overwrite = TRUE)
+
+  # Limpiamos el entorno
+  rm(vect_rast)
+  gc(full = TRUE)
+  terra::tmpFiles(remove = TRUE)
+
+  # Definimos la salida de la función
+  return(vect_distancia)
+}
+
+# 2. Calculo del ráster de distancia a núcleos urbanos
+nucleos_distancia <-raster_distancia(
+  st_read(
+    here("data/variables/nucleos/nucleos.gpkg"),
+    layer = "T07_07_NucleosUrbanos_pol" 
+  ),
+  output_rast = "data/variables/nucleos/nucleos_rast.tif",
+  output_distancia = "data/variables/nucleos/nucleos_distancia.tif"
+)
+
+# Limpiar entorno
+rm(nucleos_distancia)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+###### Distancia a carreteras
+
+```{r}
+#| label: vias
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# Cálculo del ráster de distancia a vías
+vias_distancia <- raster_distancia(
+  st_read(
+    here("data/variables/vias/vias.gpkg"),
+    layer = "T09_14_RedCarreteras" 
+  ),
+  output_rast = "data/variables/vias/vias_rast.tif",
+  output_distancia = "data/variables/vias/vias_distancia.tif"
+)
+
+# Limpiar entorno
+rm(vias_distancia)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+###### Distancia a cauces
+
+```{r}
+#| label: cauces
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# Cálculo del ráster de distancia a cauces
+cauces_distancia <- raster_distancia(
+  st_read(
+    here("data/variables/cauces/cauces.gpkg"),
+    layer = "T03_01_Rio" 
+  ),
+  output_rast = "data/variables/cauces/cauces_rast.tif",
+  output_distancia = "data/variables/cauces/cauces_distancia.tif"
+)
+
+# Limpiar entorno
+rm(cauces_distancia, raster_distancia)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+###### Human Foot Print
+
+```{r}
+#| label: hfp
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 1. Carga de datos
+# 1.1. "Mosaico Virutual" del "Human Foot Print"
+hfp <- terra::vrt( 
+  list.files(
+    path = here("data/variables/hfp/teselas"),
+    pattern = "\\.tif$",
+    full.names = TRUE
+  )
+) 
+
+# 1.2. 'bBounding box' del área de estudio
+bbox <- st_read(here::here("data/variables/roi/roi.gpkg")) %>% 
+  sf::st_transform(sf::st_crs(hfp))
+
+# 2. Practicar recorte a la extensión de Andalucía
+hfp_rec <- hfp %>% 
+  terra::crop(bbox)
+
+# 3. Guardado
+terra::writeRaster(hfp_rec, here::here("data/variables/hfp/hfp.tif"), overwrite = TRUE)
+
+# 4. Limpieza
+rm(bbox, hfp, hfp_rec)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+##### Variables abióticas
+
+En las últimas décadas se ha venido experimentando un auge en el empleo del análisis de imágenes de satélite enfocado, tanto en la detección de masas de vegetación, como en el monitoreo de su estado fitosanitario [@sellers1992]. En este sentido existen muchos parámetros que pueden emplearse para inferir información del estado de la vegetación, y uno de los principales son los índices de vegetación [@olaya2009].
+
+Los índices espectrales de vegetación distinguen la vegetación del resto de la cubierta a partir de la combinación de bandas que difieren en su comportamiento radiativo. La diferencia en dicho comportamiento se basa en como interactúan determinadas longitudes de onda con la planta.
+
+Como variables bióticas (aquellas que describen el estado del ecosistema) índice de vegetación propuesto por @rouse1974, el *Normalized Difference Vegetation Index* (NDVI de ahora en adelante). Se escogió este índice debido a su extendido uso en las ciencias forestales, concretamente en el monitoreo del estado fitosanitarios de los bosques (Hernandez et al., 2022). Además, este empleo tan extendido ha hecho que se encuentre disponible un amplio cuerpo de literatura con respecto a su empleo y características
+
+Concretamente, emplearemos el *NDVI medio* y el *NDVI medio de los meses estivales* (junio, julio y agosto) del periodo 1991-2020. Estas variables pueden conseguirse de una forma relativamente sencilla, de nuevo, recurriendo a la elevada capacidad de computo de GEE.
+
+```{{javascript}}
+// 1. Definir el Area of Interest (AOI)
+// 1.1. Importar el AOI
+var AOI = ee.FeatureCollection('projects/ee-my-jraul/assets/andalucia'); 
+
+// 1.2. Comprobación visual
+Map.addLayer(AOI, {color: 'red'}, 'AOI');
+Map.centerObject(AOI, 8);
+
+// 1.3. Máscara JRC Global Surface Water (30m). 
+// '.unmask(0)' es vital para ver la tierra.
+var waterMask = ee.Image('JRC/GSW1_4/GlobalSurfaceWater')
+  .select('occurrence')
+  .unmask(0) 
+  .gt(0)
+  .not();
+
+// 1.4. Umbral de Cloud Score
+var maxCloudScore = 0.15;
+
+// 2. Preparar funciones de reescalado y enmascarado
+// 2.1. Landsat 5-7
+function L57ApplyScaleFactors(image) {
+  var opticalBands = image.select('SR_B.').multiply(0.0000275).add(-0.2);
+  var thermalBand = image.select('ST_B6').multiply(0.00341802).add(149.0);
+  return image.addBands(opticalBands, null, true)
+              .addBands(thermalBand, null, true);
+}
+
+function L57QAmask(image) {
+  var combinedQAmask = image.select('QA_PIXEL').bitwiseAnd(1 << 1).eq(0)
+    .and(image.select('QA_PIXEL').bitwiseAnd(1 << 3).eq(0))
+    .and(image.select('QA_PIXEL').bitwiseAnd(1 << 4).eq(0))
+    .and(image.select('QA_PIXEL').bitwiseAnd(3 << 14).eq(0))
+    .and(image.select('QA_PIXEL').bitwiseAnd(2 << 14).eq(0))
+    .and(image.select('QA_PIXEL').bitwiseAnd(parseInt('111111',2)).eq(0))
+    .and(image.neq(5).and(image.neq(3)))
+    .and(image.select('QA_RADSAT').eq(0));
+  return image.updateMask(combinedQAmask);
+}
+
+function L57bufferQAmask(image) {
+  var QAmaskImg = L57QAmask(image)
+    .mask();
+  var distanceFromClouds = QAmaskImg
+    .not()
+    .fastDistanceTransform(2);
+  var bufferDistance = 2;  
+  var bufferMask = distanceFromClouds
+    .lte(bufferDistance);
+  var combinedMask = QAmaskImg.and(bufferMask.not()); 
+  return image.updateMask(combinedMask);
+}
+
+function L57Rescale(imag, exp, thresholds) { 
+  return imag.expression(exp, {
+      'blue': imag.select('SR_B1'),
+      'green': imag.select('SR_B2'), 
+      'red': imag.select('SR_B3'), 
+      'nir': imag.select('SR_B4'), 
+      'swir1': imag.select('SR_B5'), 
+      'swir2': imag.select('SR_B7') 
+    })
+    .subtract(thresholds[0]) 
+    .divide(thresholds[1] - thresholds[0]);
+}
+
+function L57CalcCloudScore(img) { 
+  var score = ee.Image(1.0); 
+  score = score.min(rescale(img, 'blue', [0.05, 0.25]));  
+  score = score.min(rescale(img, 'red + green + blue', [0.1, 0.8])); 
+  score = score.min(rescale(img, 'nir + swir1 + swir1', [0.15, 0.8]));  
+  return score;
+}
+
+// 2.2. Landsat 8-9
+function L89ApplyScaleFactors(image) {
+  var opticalBands = image.select('SR_B.').multiply(0.0000275).add(-0.2);
+  var thermalBands = image.select('ST_B.*').multiply(0.00341802).add(149.0);
+  return image.addBands(opticalBands, null, true)
+              .addBands(thermalBands, null, true);
+}
+
+function L89QAmask(image) {
+  var combinedQAmask = image.select('QA_PIXEL').bitwiseAnd((1 << 4)).eq(0)
+    .and(image.select('QA_PIXEL').bitwiseAnd(1 << 3).eq(0))
+    .and(image.select('QA_PIXEL').bitwiseAnd(1 << 2).eq(0))
+    .and(image.select('QA_PIXEL').bitwiseAnd(1 << 1).eq(0))
+    .and(image.select('QA_PIXEL').bitwiseAnd(parseInt('111111',2)).eq(0))
+    .and(image.neq(5).and(image.neq(3)))
+    .and(image.select('QA_RADSAT').eq(0)); 
+  return image.updateMask(combinedQAmask);
+}
+
+function L89bufferQAmask(image) {
+  var QAmaskImg = L89QAmask(image)
+    .mask();
+  var distanceFromClouds = QAmaskImg
+    .not()
+    .fastDistanceTransform(2);
+  var bufferDistance = 2;  
+  var bufferMask = distanceFromClouds
+    .lte(bufferDistance);
+  var combinedMask = QAmaskImg
+    .and(bufferMask.not()); 
+  return image.updateMask(combinedMask);
+}
+
+function L89Rescale(imag, exp, thresholds) { 
+  return imag.expression(exp, {
+      'blue': imag.select('SR_B2'), 
+      'green': imag.select('SR_B3'),
+      'red': imag.select('SR_B4'), 
+      'nir': imag.select('SR_B5'), 
+      'swir1': imag.select('SR_B6'), 
+      'swir2': imag.select('SR_B7') 
+    })
+    .subtract(thresholds[0]) 
+    .divide(thresholds[1] - thresholds[0]); 
+}
+
+function L89CalcCloudScore(img) { 
+  var score = ee.Image(1.0); 
+  score = score.min(rescale(img, 'blue', [0.05, 0.3]));  
+  score = score.min(rescale(img, 'red + green + blue', [0.1, 0.8])); 
+  score = score.min(rescale(img, 'nir + swir1 + swir1', [0.15, 0.8]));  
+  return score;
+}
+
+// 3. Definir el periodo temporal de interés
+var startYear = 1991;
+var endYear = 2020;
+
+// 4. Procesar Colección Landsat 5 y 7
+var l57Summer = ee.ImageCollection("LANDSAT/LT05/C02/T1_L2")
+  .merge(ee.ImageCollection("LANDSAT/LE07/C02/T1_L2"))
+  .filterBounds(AOI)
+  .filterDate(startYear + '-01-01', endYear + '-12-31')
+  .filter(ee.Filter.calendarRange(6, 8, 'month')) // Filtro estival (quitar para cálculo anual)
+  .map(L57ApplyScaleFactors)
+  .map(L57QAmask)
+  .map(L57bufferQAmask)
+  .map(function(img) {
+    return img.normalizedDifference(['SR_B4', 'SR_B3']).rename('NDVI');
+  });
+
+// 5. Procesar Colección Landsat 8 y 9
+var l89Summer = ee.ImageCollection("LANDSAT/LC08/C02/T1_L2")
+  .merge(ee.ImageCollection("LANDSAT/LC09/C02/T1_L2"))
+  .filterBounds(AOI)
+  .filterDate(startYear + '-01-01', endYear + '-12-31')
+  .filter(ee.Filter.calendarRange(6, 8, 'month')) // Filtro estival (quitar para cálculo anual)
+  .map(L89ApplyScaleFactors)
+  .map(L89QAmask)
+  .map(L89bufferQAmask)
+  .map(function(img) {
+    return img.normalizedDifference(['SR_B5', 'SR_B4']).rename('NDVI');
+  });
+
+// 6. Unificar todas las imágenes y reducir al promedio del periodo
+var fullSummerCollection = l57Summer.merge(l89Summer);
+
+var finalMeanNDVI = fullSummerCollection.mean()
+  .rename('ndvi_summer_mean_91_20')
+  .updateMask(waterMask)
+  .clip(AOI);
+
+// 7. Visualización
+var palette = ['#cb181d', '#fcbba1', '#f7fcfd', '#ccece6', '#99d8c9',
+               '#66c2a4', '#41ae76', '#238b45', '#006d2c', '#00441b'];
+
+Map.addLayer(finalMeanNDVI, {min: 0, max: 0.8, palette: palette}, 'NDVI Promedio Veranos 1984-2024');
+
+// 8. Exportación
+Export.image.toDrive({
+  image: finalMeanNDVI,
+  description: 'ndvi_summer_mean_91_20',
+  folder: 'NDVI',
+  fileNamePrefix: 'ndvi_summer_mean_91_20',
+  region: AOI.geometry(),
+  scale: 30,
+  crs: 'EPSG:4326',
+  maxPixels: 1e13
+});
+```
+
+### Estandarización
+
+En esta sección crearemos un stack multibanda, de modo que nos aseguremos que todas nuestras variables predictoras posean la misma proyección, resolución y extensión. Para ello, tendremos que crear una función que nos permita aplicar la misma secuencia de operaciones sobre cada una de las capas y que, además, sea capaz de (una vez normalizadas) añadirlas a un único archivo ráster (el cuál requieren como entrada las funciones de `biomod2` [@guéguen2026]).
+
+```{r}
+#| label: normalizacion
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# Creamos la función de normalización de las varibales
+normalizacion <- function(lista) {
+  # Extraemos los nombres de las capas
+  nombres <- names(lista)
+
+  # Cargar 1º elemento de la lista (plantilla)
+  plantilla <- lista[[1]] %>% 
+    terra::rast() %>% 
+    terra::project("EPSG:4326", method = "bilinear")
+
+  # Cargar el ROI
+  roi <- st_read(here::here("data/variables/roi/roi_4326.gpkg"), quiet =TRUE)
+
+  # Creamos la lista donde almacenar los rásteres normalizados
+  lista_n <- list()
+
+  # Iterar sobre cada elemento de la lista
+  for(i in names(lista)) {
+    # Cargar el ráster
+    rast <- lista[[i]] %>% 
+      terra::rast()
+
+    # Reproyecctar, remuestrear y recortar
+    rast <- rast %>% 
+      terra::project("EPSG:4326", method = "bilinear") %>% 
+      terra::resample(plantilla) %>% 
+      terra::crop(roi) %>% 
+      terra::mask(roi)
+
+    # Guardar en la lista
+    lista_n[[i]] <- rast
+
+    # Liberar memoria
+    rm(rast)
+    gc(full = TRUE)
+    terra::tmpFiles(remove = TRUE)
+  }
+
+  # Asignamos los nombres a las capas normalizadas
+  names(lista_n) <- nombres
+
+  # Salida de la función
+  return(lista_n)
+
+  # Limpiar entorno
+  rm(plantilla)
+  gc(full = TRUE)
+  terra::tmpFiles(remove = TRUE)
+}
+
+# Creamos la lista de las rutas de las variables
+ruta_variables <- list(
+  bioclimaticas = here::here("data/variables/bioclimaticas/bioclimaticas.tif"),
+  radiacion = here::here("data/variables/radiacion/radiacion.tif"),
+  mde = here::here("data/variables/mde/mde_rec.tif"),
+  twi = here::here("data/variables/twi/twi.tif"),
+  slope = here::here("data/variables/mde/slope.tif"),
+  nucleos = here::here("data/variables/nucleos/nucleos_distancia.tif"),
+  vias = here::here("data/variables/vias/vias_distancia.tif"),
+  cauces = here::here("data/variables/cauces/cauces_distancia.tif"),
+  hfp = here::here("data/variables/hfp/hfp.tif"),
+  ndvi = here::here("data/variables/iv/ndvi/ndvi_mean.tif"),
+  ndvi_summer = here::here("data/variables/iv/ndvi/ndvi_mean_summer.tif")
+)
+
+# Crear el stack de variables normalizadas
+names(
+  variables <- ruta_variables %>% 
+    normalizacion() %>% 
+    terra::rast() %>% 
+    mutate(
+      tm_a = bioclimaticas_1,
+      tmn_cm = bioclimaticas_2,
+      tm_cq = bioclimaticas_3,
+      p_a = bioclimaticas_4,
+      p_dm = bioclimaticas_5,
+      p_dq = bioclimaticas_6
+    ) %>% 
+    select(- c(bioclimaticas_1, bioclimaticas_2, bioclimaticas_3, bioclimaticas_4, bioclimaticas_5, bioclimaticas_6))
+)
+
+# Guardar
+writeRaster(variables, here::here("data/variables/variables.tif"), overwrite = TRUE)
+
+# Limpiar entorno
+rm(variables, ruta_variables, normalizacion)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+## Análisis y filtrado de datos
+
+### Análisis espacial de puntos
+
+Con todo ello, a pesar de lo comentado anteriormente, es lógico pensar que la suposición de que existe una agragación espacial en la distribución de las presencias puede ser cierta. Esto se debe de que, al tratarse de datos captados mayoritariamente por personas civiles (y no investigadores realizando un muestreo planificado), estos tienden a concentrarse en lugares cercanos a caminos y núcleos urbanos.
+
+Para confirmar (o desmentir) este resultado, podemos emplear las librerías `spatstat` (para el cálculo de los índices de agregación) y `onpoint` (para la visualización de los resultados).
+
+```{r}
+#| label: analisis-univariante
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 1. Carga de datos
+presencia_gt <- sf::st_read(here::here("data/presencia/gbif/presencia_gt.gpkg")) %>% 
+  dplyr::mutate(
+    x = sf::st_coordinates(.)[,1],
+    y = sf::st_coordinates(.)[,2]
+  ) 
+
+# 2. Análisis espacial univariante de puntos
+# 2.1. Contruimos el dataframe (tan solo coordenadas)
+presencia_gt_df <- presencia_gt %>% 
+  base::as.data.frame() %>% 
+  dplyr::select(x, y)
+
+# 2.2. Definir función de análisis univariante
+analisis <- function(df, n = 999, path) {
+  # Construcción del objeto 'ppp'
+  x <- spatstat.geom::ppp(
+    df$x, 
+    df$y, 
+    window = owin(range(df$x), range(df$y))
+  )
+
+  # Cálculo de envolventes
+  resultados <- list(
+    K = spatstat.explore::envelope(x, Kest, nsim = n, correction = "all", verbose = FALSE), 
+    L = spatstat.explore::envelope(x, Lest, nsim = n, correction = "all", verbose = FALSE),
+    Lc = spatstat.explore::envelope(x, center_Lest, nsim = n, correction = "all", verbose = FALSE),
+    G = spatstat.explore::envelope(x, pcf, nsim = n, correction = "all", verbose = FALSE),
+    O = spatstat.explore::envelope(x, Oest, nsim = n, correction = "all", verbose = FALSE)
+  )
+
+  # Guardado de archivos
+  for (nombre in names(resultados)) {
+    saveRDS(
+      resultados[[nombre]], 
+      file = here::here(path, paste0(nombre, ".rds"))
+    )
+  }
+
+  return(resultados)
+}
+
+# 2.3. Cálculo de resultados
+resultados <- analisis(df = presencia_gt_df, path = "data/presencia/gbif/analisis_espacial_puntos")
+
+# 2.4. Comprobación visual 
+# 2.4.1. Creamos la lista donde guardar los gráficos creados
+graficos <- list()
+
+# 2.4.2. Empleo de 'onpoint::plot_quantums()' para la visualización
+for(j in base::names(resultados)) {
+  # Estadístico
+  estadistico <- resultados[[j]]
+
+  # Contruimos el gráfico
+  p <- onpoint::plot_quantums(
+    input = estadistico, 
+    labels = c(
+      "observed < low", 
+      "low < observed < high", 
+      "observed > high"
+    ),
+    line_size = 0.8,
+    base_size = 10,
+    xlab = "r (metros)",
+    ylab = j
+  ) + 
+    labs(title = paste("Estadístico:", j))
+  
+  # Guardamos en la lista
+  graficos[[j]] <- p
+}
+
+# 2.4.3. Representación conjunta
+plot(
+  panel <- patchwork::wrap_plots(graficos, ncol = 2) +
+    patchwork::plot_annotation(title = "Análisis Espacial Univariante: Ailanthus altissima")
+)
+
+# 2.5. Guardado
+ggplot2::ggsave(
+  filename = here::here("data/presencia/gbif/panel_aep.pdf"),
+  plot = panel,
+  width = 25, height = 30, units = "cm"
+)
+
+# 2.6. Limpieza
+rm(presencia_gt, presencia_gt_df, estadistico, analisis, resultados, graficos, j, p, panel)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+### Análisis de la multicolinealidad
+
+```{r}
+#| label: analisis-multicolinealidad
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 1. Carga de datos
+# 1.1. Cargar stack de variables
+variables <- terra::rast(here::here("data/variables/variables.tif"))
+
+# 1.2. Transformar una muestra de los datos a dataframe
+set.seed(123)
+
+var_df <- variables %>% 
+  terra::spatSample(
+    size = 10000, 
+    method = "random", 
+    na.rm = TRUE, 
+    values = TRUE, 
+    as.df = TRUE
+  ) 
+
+# 2. Test de correlación inicial
+# 2.1. Obtener la colinealidad de las variables
+var_cor <- stats::cor(var_df, method = "spearman")
+
+# 2.2. Representación gráfica y guardado
+png(here::here("output/correlacion_inicial.png"), width = 2400, height = 2400, res = 300)
+
+corrplot::corrplot(
+  var_cor, 
+  type = "lower", 
+  method = "color", 
+  tl.col = "black", 
+  title = "Correlación Inicial (Spearman)",
+  cex.main = 1.5,
+  mar = c(0, 0, 2, 0)
+)
+
+dev.off()
+
+# 3. Análisis VIF y de correlación
+# 3.1. Obtener los valores de correlación (de Spearman) y VIF
+# 3.1.1. Obtener el valor VIF de cada una de las variables
+print(
+  var_vif <- usdm::vif(var_df)
+)
+ 
+# 3.1.2. Identificar variables con un VIF > 5 (análisis VIF)
+print(
+  var_vifstep <- usdm::vifstep(var_df, th = 5, size = 10000, method = 'spearman')
+)
+
+# 3.1.3. Identificar variables con una correlación de Spearman > 0.6 (análisis de correlación)
+print(
+  var_vifcor <- usdm::vifcor(var_df, th = 0.6, size = 10000, method = 'spearman')
+)
+
+# 3.2. Selección de variables
+variables_filtradas <- usdm::exclude(variables, var_vifcor)
+
+# 4. Análisis de colinealidad tras cribado
+# 4.1. Obtener dataframe de las variables
+variables_df <- variables_filtradas %>% 
+  terra::spatSample(
+    size = 10000, 
+    method = "random", 
+    na.rm = TRUE, 
+    values = TRUE, 
+    as.df = TRUE
+  )
+
+# 4.2. Obtener la colinealidad de las variables
+variables_cor <- cor(variables_df, method = "spearman")
+
+# 4.3. Representación gráfica
+variables_cor_plot <- corrplot(variables_cor, type = "lower", method = "color")
+
+png(here::here("output/correlacion_final.png"), width = 2400, height = 2400, res = 300)
+
+corrplot::corrplot(
+  variables_cor, 
+  type = "lower", 
+  method = "color", 
+  tl.col = "black", 
+  title = "Correlación Tras Cribado (VIF)",
+  cex.main = 1.5,
+  mar = c(0, 0, 2, 0)
+)
+
+dev.off()
+
+# 5. Guardado del stack definitivo de variables predictoras
+terra::writeRaster(variables_filtradas, here::here("data/variables/variables_filtradas.tif"), overwrite = TRUE)
+utils::write.csv(var_vif, here::here("output/vif.csv"), row.names = FALSE)
+utils::write.csv(var_vifcor@results, here::here("output/vifcor.csv"), row.names = FALSE)
+
+# 6. Limpiar memoria
+rm(variables, var_df, var_vif, var_vifcor, var_vifstep, variables_df, variables_cor)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+## Modelización
+
+### Preparación de datos
+
+```{r}
+#| label: data-formating
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 1. Carga de datos
+# 1.1. Coordenadas de presencia (en EPSG:4326)
+presencia <- here::here("data/presencia/gbif/presencia_gt.gpkg") %>% 
+  sf::st_read() %>% 
+  sf::st_coordinates()
+
+# 1.2. Variables predictoras
+variables <- here::here("data/variables/variables_filtradas.tif") %>% 
+  terra::rast()
+
+# 2. Preparación de datos y generación de Pseudo-ausencias (PA)
+biomod_data <- biomod2::BIOMOD_FormatingData(
+  resp.var = rep(1, nrow(presencia)),
+  resp.xy = presencia,
+  resp.name = "Ailanthus_altissima",
+  expl.var = variables,
+  PA.nb.rep = 4,
+  PA.nb.absences = nrow(presencia) * 2, # 2 pseudoausencias : 1 presencia
+  PA.strategy = 'disk',
+  PA.dist.min = 1000,
+  PA.dist.max = 50000,
+  filter.raster = TRUE,
+  na.rm = TRUE
+)
+
+# 3. Crear datasets de validación
+# 3.1. Selección por 'k-fold'
+cv_k <- bm_CrossValidation(
+  bm.format = biomod_data,
+  strategy = "kfold",
+  nb.rep = 2,
+  k = 3
+)
+
+# 3.2. Selección por 'estratificación geográfica'
+cv_s <- bm_CrossValidation(
+  bm.format = biomod_data,
+  strategy = "strat",
+  k = 2,
+  balance = "presences",
+  strat = "x"
+)
+
+# 3.3. Selección por bloques
+cv_b <- bm_CrossValidation(
+  bm.format = biomod_data,
+  strategy = "block"
+)
+
+# 4. Guardado
+saveRDS(biomod_data, here::here("data/modelos/biomod_data.rds"))
+saveRDS(cv_k, here::here("data/modelos/cv_k.rds"))
+saveRDS(cv_s, here::here("data/modelos/cv_s.rds"))
+saveRDS(cv_b, here::here("data/modelos/cv_b.rds"))
+
+# 5. Liberar memoria
+rm(presencia, variables, biomod_data, cv_k, cv_s, cv_b)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+### Modelos individuales
+
+```{r}
+#| label: single-models
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 1. Carga de datos
+# 1.1. Datos del modelo
+biomod_data <- readRDS(here::here("data/modelos/biomod_data.rds"))
+
+# 1.2. Datos de validación
+cv_b <- readRDS(here::here("data/modelos/cv_b.rds"))
+
+# 2. Definición de opciones de modelado (parámetros por defecto)
+# 2.1. Configuración de parámetros básicos
+biomod_options <- biomod2::bm_ModelingOptions(
+  bm.format = biomod_data,
+  data.type = "binary", 
+  strategy = "default", 
+  user.val = list(
+    GLM.binary.stats.glm = list(type = 'quadratic', interaction.level = 0),
+    GAM.binary.mgcv.gam = list(k = 4),
+    MARS.binary.earth.earth = list(degree = 2), # Permite interacciones simples entre variables
+    FDA.binary.mda.fda = list(method = 'mars'),
+    GBM.binary.gbm.gbm = list(n.trees = 1000, interaction.depth = 3, shrinkage = 0.01),
+    RF.binary.randomForest.randomForest = list(ntree = 500, mtry = 2),
+    ANN.binary.nnet.nnet = list(size = 5, decay = 0.1, maxit = 200), # Redes neuronales
+    CTA.binary.rpart.rpart = list(control = list(cp = 0.01, minsplit = 5)), # Árboles de clasificación
+    MAXNET.binary.maxnet.maxnet = list(fclamped = TRUE), # Implementación en R
+    SRE.binary.biomod2.bm_SRE = list(quant = 0.025) # Surface Range Envelope (similar a BIOCLIM)
+  )        
+)
+
+# 3. Modelos individuales
+biomod_single <- biomod2::BIOMOD_Modeling(
+  bm.format = biomod_data,
+  modeling.id = "v1",              # Identificador de la versión
+  models = c('ANN', 'CTA', 'FDA', 'GAM', 'GBM', 'GLM', 'MARS', 'MAXNET', 'RF', 'SRE'),
+  CV.strategy = "user.defined",          
+  CV.user.table = cv_b,
+  CV.nb.rep = 2,
+  CV.perc = 0.7,
+  OPT.strategy = 'bigboss',
+  metric.eval = c("TSS", "AUCroc"),   # Métricas de evaluación
+  var.import = 3,                  # Permutaciones para calcular importancia de variables
+  seed.val = 123
+)
+
+# 4. Obtener evaluación preliminar e importancia de las variables
+# 4.1. Obtener la evaluación del modelo
+# 4.1.1. Obtener las evaluaciones de todas las métricas
+evaluacion <- biomod2::get_evaluations(biomod_single)
+
+# 4.1.2. Evaluación por 'TSS'
+evaluacion_tss <- evaluacion %>% 
+  filter(metric.eval == "TSS")
+
+# 4.1.3. Evaluación por 'AUCroc'
+evaluacion_aucroc <- evaluacion %>% 
+  filter(metric.eval == "AUCroc")
+
+# 4.2. Obtener importancia de las variables
+variables_importancia <- biomod2::get_variables_importance(biomod_single)
+
+# 4.3. Representar las evaluaciones obtenidas
+bm_PlotEvalMean(bm.out = biomod_single, dataset = 'calibration')
+
+bm_PlotEvalMean(bm.out = biomod_single, dataset = 'validation')
+
+bm_PlotEvalBoxplot(bm.out = biomod_single, dataset = 'calibration', group.by = c('algo', 'algo'))
+
+bm_PlotEvalBoxplot(bm.out = biomod_single, dataset = 'calibration', group.by = c('algo', 'run'))
+
+bm_PlotVarImpBoxplot(bm.out = biomod_single, group.by = c('expl.var', 'algo', 'algo'))
+
+bm_PlotVarImpBoxplot(bm.out = biomod_single, group.by = c('expl.var', 'algo', 'run'))
+
+bm_PlotVarImpBoxplot(bm.out = biomod_single, group.by = c('algo', 'expl.var', 'run'))
+
+# 4.4. Representar la curva de respuesta
+bm_PlotResponseCurves(
+  bm.out = biomod_single, 
+  models.chosen = get_built_models(biomod_single)[c(1, 4, 8, 10, 13)],
+  fixed.var = 'median'
+)
+
+bm_PlotResponseCurves(
+  bm.out = biomod_single, 
+  models.chosen = get_built_models(biomod_single)[c(1, 4, 8, 10, 13)],
+  fixed.var = 'min'
+)
+
+bm_PlotResponseCurves(
+  bm.out = biomod_single, 
+  models.chosen = get_built_models(biomod_single)[4],
+  fixed.var = 'median',
+  do.bivariate = TRUE
+)
+
+# 5. Explorar los posibles outliers de los residuos
+bm_ModelAnalysis(
+  bm.mod = biomod_single,
+  models.chosen = get_built_models(biomod_single)[c(1, 4, 8, 10, 13)]
+)
+
+# 6. Guardado
+saveRDS(biomod_single, here::here("data/modelos/biomod_single.rds"))
+
+saveRDS(evaluacion, here::here("data/modelos/evaluacion.rds"))
+
+saveRDS(evaluacion_tss, here::here("data/modelos/evaluacion_tss.rds"))
+
+saveRDS(evaluacion_aucroc, here::here("data/modelos/evaluacion_aucroc.rds"))
+
+saveRDS(variables_importancia, here::here("data/modelos/variables_importancia.rds"))
+
+# 7. Librerar memoria
+rm(biomod_data, cv_b, biomod_options, biomod_single, evaluacion, evaluacion_tss, evaluacion_aucroc, variables_importancia)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+### Modelo de consenso
+
+```{r}
+#| label: ensemble-models
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 1. Carga de datos
+biomod_single <- readRDS(here::here("data/modelos/biomod_single.rds"))
+
+# 2. Calcular modelo de consenso
+biomod_ensemble <- BIOMOD_EnsembleModeling(
+  bm.mod = biomod_single,
+  models.chosen = 'all',
+  em.by = 'all',
+  em.algo = c('EMmean', 'EMwmean'),
+  metric.select = 'TSS',
+  metric.select.thresh = c(0.7),
+  metric.eval = c("TSS", "AUCroc"),
+  var.import = 3,
+  EMci.alpha = 0.05,
+  EMwmean.decay = 'proportional'
+)
+
+# 3. Obtener evaluación preliminar e importancia de las variables
+# 3.1. Obtener la evaluación del modelo
+# 3.1.1. Obtener las evaluaciones de todas las métricas
+evaluacion_ensemble <- biomod2::get_evaluations(biomod_ensemble)
+
+# 3.1.2. Evaluación por 'TSS'
+evaluacion_tss_ensemble <- evaluacion_ensemble %>% 
+  filter(metric.eval == "TSS")
+
+# 3.1.3. Evaluación por 'AUCroc'
+evaluacion_aucroc_ensemble <- evaluacion_ensemble %>% 
+  filter(metric.eval == "AUCroc")
+
+# 3.2. Obtener importancia de las variables
+variables_importancia_ensemble <- biomod2::get_variables_importance(biomod_ensemble)
+
+# 3.3. Representar las evaluaciones obtenidas
+bm_PlotEvalMean(bm.out = biomod_ensemble, dataset = 'calibration', group.by = 'full.name')
+bm_PlotEvalBoxplot(bm.out = biomod_ensemble, dataset = 'calibration', group.by = c('full.name', 'full.name'))
+bm_PlotVarImpBoxplot(bm.out = biomod_ensemble, group.by = c('expl.var', 'full.name', 'full.name'))
+bm_PlotVarImpBoxplot(bm.out = biomod_ensemble, group.by = c('expl.var', 'algo', 'merged.by.run'))
+bm_PlotVarImpBoxplot(bm.out = biomod_ensemble, group.by = c('algo', 'expl.var', 'merged.by.run'))
+
+# 3.4. Representar la curva de respuesta
+bm_PlotResponseCurves(
+  bm.out = biomod_ensemble, 
+  models.chosen = get_built_models(biomod_ensemble)[c(1, 6, 7)],
+  fixed.var = 'median',
+  do.bivariate = TRUE
+)
+
+bm_PlotResponseCurves(
+  bm.out = biomod_ensemble, 
+  models.chosen = get_built_models(biomod_ensemble)[c(1, 6, 7)],
+  fixed.var = 'min',
+  do.bivariate = TRUE
+)
+
+bm_PlotResponseCurves(
+  bm.out = biomod_ensemble, 
+  models.chosen = get_built_models(biomod_ensemble)[7],
+  fixed.var = 'median',
+  do.bivariate = TRUE
+)
+
+# Guardado
+saveRDS(biomod_ensemble, here::here("data/modelos/biomod_ensemble.rds"))
+
+saveRDS(evaluacion_ensemble, here::here("data/modelos/evaluacion_ensemble.rds"))
+
+saveRDS(evaluacion_tss_ensemble, here::here("data/modelos/evaluacion_tss_ensemble.rds"))
+
+saveRDS(evaluacion_aucroc_ensemble, here::here("data/modelos/evaluacion_aucroc_ensemble.rds"))
+
+saveRDS(variables_importancia_ensemble, here::here("data/modelos/variables_importancia_ensemble.rds"))
+
+# Limpiar memoria
+rm(biomod_single, biomod_ensemble, evaluacion_ensemble, evaluacion_tss_ensemble, evaluacion_aucroc_ensemble, variables_importancia_ensemble)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+### Poryección del modelo
+
+```{r}
+#| label: projection
+#| message: false
+#| warning: false
+#| error: false
+#| eval: false
+
+# 1. Carga de datos
+# 1.1. Modelos individuales
+biomod_single <- readRDS(here::here("data/modelos/biomod_single.rds"))
+
+# 1.2. Modelo de consenso
+biomod_ensemble <- readRDS(here::here("data/modelos/biomod_ensemble.rds"))
+
+# 1.3. Variables ambientales
+variables <- terra::rast(here::here("data/variables/variables_filtradas.tif"))
+
+# 2. Proyección de modelos
+# 2.1. Modelos individuales
+biomod_single_proj <- BIOMOD_Projection(
+  bm.mod = biomod_single, # Resultados de los modelos
+  proj.name = 'Current', # Nombre de las proyecciones
+  new.env = variables, # Variables ambientales
+  models.chosen = 'all',
+  metric.binary = 'all',
+  metric.filter = 'all',
+  build.clamping.mask = TRUE,
+  compress = 'gzip',
+  output.format = '.tif', # Formato de archivos GIS (tambien *.img)
+  do.stack = TRUE
+)
+
+# 2.2. Modelo de consenso
+biomod_ensemble_proj <- BIOMOD_EnsembleForecasting(
+  bm.em = biomod_ensemble, 
+  proj.name = 'CurrentEM',
+  bm.proj = biomod_single_proj,
+  models.chosen = 'all',
+  metric.binary = 'all',
+  metric.filter = 'all',
+  output.format = '.tif',
+  na.rm = TRUE
+)
+
+# 3. Guardado
+saveRDS(biomod_single_proj, here::here("data/modelos/biomod_single_proj.rds"))
+saveRDS(biomod_ensemble_proj, here::here("data/modelos/biomod_ensemble_proj.rds"))
+
+# 4. Limpiar memoria
+rm(biomod_single, biomod_ensemble, biomod_single_proj, biomod_ensemble_proj)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+# Resultados
+
+Los resultados del análisis espacial de puntos tras realizar un *spatial thinning* a los datos de presencia obtenidos de GBIF, para el periodo estudiado, muestran una clara dispersión, lo que confirma que se ha llevado a cabo correctamente el filtrado de presencias que se encontrasen a $< 500$ metros:
+
+![Análisis espacial de puntos de las presencias de ailanto registradas en GBIF tras el filtrado por ubicación geográfica.](images/aep.png)
+
+Antes del cribado de las variables, existían variables con una elevada colinealidad:
+
+![Correlación inicial de las variables.](images/correlacion_inicial.png)
+
+El análisis de colinealidad mediante VIF arrojo los siguientes resultados:
+
+```{r}
+#| label: vif
+#| echo: false
+#| message: false
+#| warning: false
+
+# 1. Carga de datos
+vif <- fread(here::here("output/vif.csv")) %>% 
+  as.data.frame() %>%
+  mutate(across(where(is.numeric), \(x) round(x, 2)))
+
+# 2. Generar la tabla con formato profesional
+vif %>%
+  kbl(
+    caption = "Factor de Inflación de la Varianza (VIF)",
+    booktabs = TRUE, 
+    col.names = c("Variable", "VIF"),
+    align = "lc"
+  ) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed"),
+    latex_options = c("striped", "hold_position"),
+    full_width = FALSE
+  ) %>%
+  column_spec(2, bold = TRUE, color = ifelse(vif$VIF > 5, "red", "black"))
+```
+
+Tras establecer un umbral de $r > 0.6$ (coeficiente de correlación lineal Spearman) como criterio de selección de variables, y excluir las variables que superan dicho umbral, las variables restantes mostraron una disminución significativa en su correlación:
+
+![Correlación entre las variables tras el cribado mediante el coeficiente de correlación lineal de Spearman.](images/correlacion_final-2.png)
+
+El valor del VIF para las variables restantes fue:
+
+```{r}
+#| label: vif-step
+#| echo: false
+#| message: false
+#| warning: false
+
+# 1. Carga de datos
+vifcor <- fread(here::here("output/vifcor.csv")) %>% 
+  as.data.frame() %>%
+  mutate(across(where(is.numeric), \(x) round(x, 2)))
+
+# 2. Generar la tabla con formato profesional
+vifcor %>%
+  kbl(
+    caption = "Factor de Inflación de la Varianza (VIF)",
+    booktabs = TRUE, 
+    col.names = c("Variable", "VIF"),
+    align = "lc"
+  ) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed"),
+    latex_options = c("striped", "hold_position"),
+    full_width = FALSE
+  ) %>%
+  column_spec(2, bold = TRUE, color = ifelse(vifcor$VIF > 5, "red", "black"))
+```
+
+El modelo de consenso arrojo el siguiente mapa de probabilidad de presencia de ailanto para la Comunidad Autónoma de Andalucía.
+
+```{r}
+#| label: sdm
+
+# 1. Carga de datos
+sdm <- terra::rast(
+  here::here("Ailanthus.altissima/proj_CurrentEM/proj_CurrentEM_Ailanthus.altissima_ensemble.tif"),
+  lyrs = "Ailanthus.altissima_EMwmeanByTSS_mergedData_mergedRun_mergedAlgo"
+)
+
+# 2. Representación visual
+mapview::mapview(
+  sdm, 
+  maxpixels = 600000, 
+  layer.name = "Probabilidad presencia (sobre 1000)",
+  na.color = "#00000000"
+)
+
+# 3. Limpieza
+rm(sdm)
+gc(full = TRUE)
+terra::tmpFiles(remove = TRUE)
+```
+
+# Discusión
+
+El mapa de probabilidad de presencia obtenido muestra un claro sesgo, pues concentra las presencias entorno a los núcleos urbanos y las vías de comunicación. A pesar de coincidir con la distribución conocida de ailanto en Andalucía, este mapa no muestra zonas alejadas de los núcleos urbanos donde también podría presentarse la especie. 
+
+Por ejemplo, se sabe que el ailanto puede emplear los cauces con poca vegetación como sitios donde asentarse. Por el contrario, este mapa no refleja esa probabilidad de presencia.
+
+Posiblemente, el sesgo implícito en el mapa obtenido, pueda deberse a dos causas principales. Primero, el sesgo en el muestreo de las presencias de la especie en GBIF, que se vería condicionado por las ubicaciones más accesibles por la ciudaddanía y, por tanto, más facilmente muestreables. Y, segundo, por las variables tenidas en cuenta para la construcción de los modelos.
+
+A pesar de todo ello, este mapa si que es capaz de capturar en cierta medida la distribución real de la especie, pudiendo de este modo como una herramienta de gestión que nos permita saber donde actuar con antelación al momento en el que se produzca la invasión. Además, siendo el ailanto una especie que entraña tantas dificultades en la gestión de las carreteras, por su crecimiento descontrolado en las inmediaciones de estas, saber en cuales es más probable encontrarlo puede ser de gran ayuda a la hora de invertir los recursos económicos, pues nos ayuda a esntender donde se deberían de dirigir los esfuerzos de gestión.
+
+# Conclusiones
+
+Los modelos de distribuciones de especies son una herramienta con un enorme potencial. La aplicación de estas al control y monitoreo de especies invasoras resulta de vital importancia a la hora de llevar a cabo una gestión sostenible y consensuada del territorio.
+
+# Bibliografía

@@ -1,0 +1,13 @@
+Ailanthus.altissima/
+AilanthusAltissima/
+data/
+.vscode/
+script/*
+.Renviron
+maxent.bat
+maxent.jar
+maxent.sh
+readme.txt
+# Excepciones
+!script/entrega.html
+!script/entrega.qmd
